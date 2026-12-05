@@ -1,4 +1,6 @@
 /.phpunit.cache
+/.phpunit.result.cache
+/phpunit.xml.bak
 /node_modules
 /public/build
 /public/hot
