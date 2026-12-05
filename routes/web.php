@@ -24,10 +24,12 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware('role:employee')->prefix('employee')->group(function () {
         Route::get('/', [AttendanceController::class, 'index'])->name('employee.home');
+        Route::get('/attendance', function () {
+            return redirect()->route('employee.home');
+        })->name('employee.attendance.index');
         Route::get('/history', [AttendanceController::class, 'history'])->name('employee.history');
         Route::get('/corrections', [AttendanceController::class, 'corrections'])->name('employee.corrections.index');
         Route::get('/attendance/{attendance}/photo/{step}', [AttendanceController::class, 'photo'])->name('employee.attendance.photo');
-        Route::post('/face', [AttendanceController::class, 'enrollFace'])->name('employee.face.enroll');
         Route::post('/attendance/{action}', [AttendanceController::class, 'action'])->name('employee.attendance.action');
         Route::post('/corrections', [AttendanceController::class, 'requestCorrection'])->name('employee.corrections.store');
     });

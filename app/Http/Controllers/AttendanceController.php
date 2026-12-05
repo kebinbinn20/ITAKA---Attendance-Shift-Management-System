@@ -2,15 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\FaceRecognitionService;
 use App\Support\AttendanceWindow;
-use App\Support\FaceMatcher;
 use Carbon\Carbon;
-use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -27,7 +23,6 @@ class AttendanceController extends Controller
     public function index(): View
     {
         $pengguna = auth()->user();
-        $faceEnrolled = $pengguna->face_enrolled_at !== null;
         $zona = config('app.timezone');
         $hariIni = Carbon::today($zona)->toDateString();
 
@@ -116,7 +111,6 @@ class AttendanceController extends Controller
             'jadwalHariIni',
             'jadwalAktif',
             'absensiAktif',
-            'faceEnrolled',
             'attendanceAvailability',
             'jadwalDiperbarui'
         ));
@@ -203,46 +197,9 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Menyimpan template wajah yang didaftarkan karyawan dari perangkatnya sendiri.
-     */
-    public function enrollFace(Request $request, FaceRecognitionService $faceRecognition): RedirectResponse
-    {
-        $data = $request->validate([
-            'face_image' => ['required', 'string', 'max:5000000', 'regex:/\Adata:image\/jpeg;base64,[A-Za-z0-9+\/=]+\z/'],
-            'biometric_consent' => ['accepted'],
-        ]);
-        $pengguna = auth()->user();
-        if ($pengguna->face_enrolled_at !== null) {
-            throw ValidationException::withMessages([
-                'face_image' => 'Wajah sudah terdaftar. Hubungi HR jika perlu mendaftar ulang.',
-            ]);
-        }
-
-        $descriptor = $faceRecognition->descriptor($data['face_image']);
-        $sekarang = Carbon::now(config('app.timezone'));
-        $updated = DB::table('users')
-            ->where('id', $pengguna->id)
-            ->whereNull('face_enrolled_at')
-            ->update([
-                'face_descriptor' => Crypt::encryptString(json_encode($descriptor, JSON_THROW_ON_ERROR)),
-                'face_enrolled_at' => $sekarang,
-                'face_consent_at' => $sekarang,
-                'updated_at' => $sekarang,
-            ]);
-
-        if (! $updated) {
-            throw ValidationException::withMessages([
-                'face_image' => 'Wajah sudah terdaftar. Muat ulang halaman untuk melanjutkan.',
-            ]);
-        }
-
-        return back()->with('success', 'Wajah berhasil didaftarkan. Anda sekarang dapat melakukan absensi.');
-    }
-
-    /**
      * Mencatat satu langkah state machine secara atomik agar aksi ganda ditolak.
      */
-    public function action(Request $request, string $action, FaceRecognitionService $faceRecognition): RedirectResponse
+    public function action(Request $request, string $action): RedirectResponse
     {
         if (! in_array($action, ['clock-in', 'break-in', 'break-out', 'clock-out'], true)) {
             abort(404);
@@ -255,30 +212,9 @@ class AttendanceController extends Controller
         $data = $request->validate([
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
-            'face_image' => ['required', 'string', 'max:5000000', 'regex:/\Adata:image\/jpeg;base64,[A-Za-z0-9+\/=]+\z/'],
-            'attendance_photo' => ['nullable', 'string', 'max:5000000', 'regex:/\Adata:image\/jpeg;base64,[A-Za-z0-9+\/=]+\z/'],
+            'attendance_photo' => ['required', 'string', 'max:5000000', 'regex:/\Adata:image\/jpeg;base64,[A-Za-z0-9+\/=]+\z/'],
         ]);
-        $faceDescriptor = auth()->user()->face_descriptor;
-        if (! $faceDescriptor) {
-            throw ValidationException::withMessages([
-                'face_image' => 'Wajah Anda belum didaftarkan. Daftarkan melalui halaman absensi sebelum melanjutkan.',
-            ]);
-        }
-
-        try {
-            $reference = json_decode(Crypt::decryptString($faceDescriptor), true, 512, JSON_THROW_ON_ERROR);
-        } catch (DecryptException|\JsonException $exception) {
-            throw ValidationException::withMessages([
-                'face_image' => 'Data wajah karyawan tidak dapat dibaca. Hubungi HR untuk mendaftarkan ulang.',
-            ]);
-        }
-        $candidate = $faceRecognition->descriptor($data['face_image']);
-        if (! FaceMatcher::matches($candidate, $reference, config('face.match_threshold'))) {
-            throw ValidationException::withMessages([
-                'face_image' => 'Wajah tidak cocok dengan data karyawan. Pastikan wajah terlihat jelas dan coba lagi.',
-            ]);
-        }
-        $photoBytes = $this->decodeAttendancePhoto($data['attendance_photo'] ?? $data['face_image']);
+        $photoBytes = $this->decodeAttendancePhoto($data['attendance_photo']);
 
         $storedPhotoPath = null;
         try {
@@ -296,9 +232,14 @@ class AttendanceController extends Controller
                         abort(422, 'Tidak ada jadwal kerja untuk hari ini.');
                     }
 
-                    $sudahAda = DB::table('attendances')->where('schedule_id', $jadwal->id)->lockForUpdate()->first();
-                    if ($sudahAda) {
-                        abort(422, 'Clock In sudah tercatat untuk jadwal ini.');
+                    $sudahAda = DB::table('attendances')
+                        ->where('schedule_id', $jadwal->id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($sudahAda && $sudahAda->clock_in_at) {
+                        throw ValidationException::withMessages([
+                            'attendance' => 'Clock In sudah tercatat untuk jadwal ini.',
+                        ]);
                     }
 
                     $adaShiftAktif = DB::table('attendances')
@@ -329,14 +270,21 @@ class AttendanceController extends Controller
                         abort(422, 'Lokasi Anda berada di luar radius kantor ('.round($jarak).' meter).');
                     }
 
-                    $attendanceId = DB::table('attendances')->insertGetId([
-                        'schedule_id' => $jadwal->id,
+                    $attendanceData = [
                         'clock_in_at' => $sekarang,
                         'clock_in_latitude' => $data['latitude'],
                         'clock_in_longitude' => $data['longitude'],
-                        'created_at' => $sekarang,
                         'updated_at' => $sekarang,
-                    ]);
+                    ];
+                    if ($sudahAda) {
+                        $attendanceId = $sudahAda->id;
+                        DB::table('attendances')->where('id', $attendanceId)->update($attendanceData);
+                    } else {
+                        $attendanceId = DB::table('attendances')->insertGetId($attendanceData + [
+                            'schedule_id' => $jadwal->id,
+                            'created_at' => $sekarang,
+                        ]);
+                    }
                     $storedPhotoPath = $this->storeAttendancePhoto(
                         (int) auth()->id(),
                         (int) $jadwal->id,

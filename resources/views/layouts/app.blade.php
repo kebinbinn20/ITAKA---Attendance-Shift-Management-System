@@ -23,9 +23,11 @@
                     'shifts' => ['Pengaturan Shift', 'clock'],
                     'locations' => ['Lokasi Kantor', 'location'],
                     'corrections' => ['Koreksi Absensi', 'corrections'],
-                    'reports' => ['Rekap & Exception', 'reports'],
+                    'lateness' => ['Keterlambatan', 'clock'],
+                    'attendance-recap' => ['Rekap Absensi', 'reports'],
+                    'incomplete' => ['Absensi Tidak Lengkap', 'corrections'],
                 ] as $key => [$label, $icon])
-                    <a class="{{ ($section ?? 'dashboard') === $key ? 'active' : '' }}" href="{{ route('hr.home', ['section' => $key === 'dashboard' ? null : $key]) }}">
+                    <a class="{{ (($section ?? 'dashboard') === $key || (($section ?? '') === 'reports' && $key === 'attendance-recap')) ? 'active' : '' }}" href="{{ route('hr.home', ['section' => $key === 'dashboard' ? null : $key]) }}">
                         @include('partials.icon', ['name' => $icon]){{ $label }}
                     </a>
                 @endforeach

@@ -81,4 +81,13 @@ class AttendanceCalculatorTest extends TestCase
             Carbon::parse('2026-10-10 13:00', 'Asia/Jakarta')
         ));
     }
+
+    public function test_toleransi_shift_dikurangkan_dari_keterlambatan(): void
+    {
+        $this->assertSame(5, AttendanceCalculator::menitTerlambat(
+            Carbon::parse('2026-10-10 08:00', 'Asia/Jakarta'),
+            Carbon::parse('2026-10-10 08:10', 'Asia/Jakarta'),
+            5
+        ));
+    }
 }

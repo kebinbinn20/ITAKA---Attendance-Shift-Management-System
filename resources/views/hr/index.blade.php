@@ -4,7 +4,9 @@
     $judul = [
         'dashboard' => 'Dashboard HR', 'employees' => 'Master Karyawan', 'shifts' => 'Pengaturan Shift',
         'locations' => 'Lokasi Kantor', 'schedules' => 'Jadwal Shift',
-        'corrections' => 'Koreksi Absensi', 'reports' => 'Rekap & Exception',
+        'corrections' => 'Koreksi Absensi', 'lateness' => 'Keterlambatan',
+        'attendance-recap' => 'Rekap Absensi', 'incomplete' => 'Absensi Tidak Lengkap',
+        'reports' => 'Rekap Absensi',
     ][$section];
 @endphp
 @section('title', $judul)
@@ -12,6 +14,12 @@
 @section('subheading', 'Administrasi kehadiran dan pengaturan tenaga kerja ITAKA')
 
 @section('content')
+@if(in_array($section, ['lateness', 'attendance-recap', 'incomplete', 'reports'], true))
+    @include('hr.partials.report-filters', [
+        'section' => $section,
+        'showExport' => in_array($section, ['attendance-recap', 'reports'], true),
+    ])
+@endif
 @if($section === 'dashboard')
     <div class="stats-grid">
         <div class="stat-card"><span class="stat-icon green">♙</span><small>Total Karyawan</small><strong>{{ $stats['employees'] }}</strong><span>akun aktif dan nonaktif</span></div>
@@ -23,16 +31,16 @@
         <a class="quick-card" href="{{ route('hr.home', ['section' => 'schedules']) }}"><span>＋</span><strong>Buat jadwal shift</strong><small>Atur jadwal harian karyawan</small></a>
         <a class="quick-card" href="{{ route('hr.home', ['section' => 'shifts']) }}"><span>◷</span><strong>Atur master shift</strong><small>Jam masuk, pulang, istirahat</small></a>
         <a class="quick-card" href="{{ route('hr.home', ['section' => 'locations']) }}"><span>◎</span><strong>Kelola lokasi</strong><small>Koordinat dan radius kantor</small></a>
-        <a class="quick-card" href="{{ route('hr.home', ['section' => 'reports']) }}"><span>▤</span><strong>Lihat laporan</strong><small>Rekap kerja dan exception</small></a>
+        <a class="quick-card" href="{{ route('hr.home', ['section' => 'attendance-recap']) }}"><span>▤</span><strong>Lihat rekap absensi</strong><small>Catatan dan durasi kerja</small></a>
     </div>
     <article class="card section-card">
-        <div class="card-heading"><div><h2>Ringkasan Presensi</h2><p>Data jadwal untuk bulan berjalan.</p></div><a class="button button-outline" href="{{ route('hr.home', ['section' => 'reports']) }}">Buka Laporan →</a></div>
+        <div class="card-heading"><div><h2>Ringkasan Presensi</h2><p>Data jadwal untuk bulan berjalan.</p></div><a class="button button-outline" href="{{ route('hr.home', ['section' => 'attendance-recap']) }}">Buka Rekap →</a></div>
         @include('hr.partials.report-table', ['rows' => $reports, 'compact' => true])
     </article>
 @elseif($section === 'employees')
     <div class="two-col">
         <article class="card section-card">
-            <div class="card-heading"><div><h2>Tambah Karyawan</h2><p>Setelah login, karyawan mendaftarkan wajah dari perangkatnya sendiri—tidak perlu berada di kantor.</p></div></div>
+            <div class="card-heading"><div><h2>Tambah Karyawan</h2><p>Karyawan dapat langsung login; absensi mengikuti jadwal dan lokasi kerja yang ditetapkan.</p></div></div>
             <form class="form-grid employee-create-form" method="post" action="{{ route('hr.employees.store') }}">@csrf
                 <label>Nama lengkap<input name="name" required maxlength="255" value="{{ old('name') }}"></label>
                 <label>Email perusahaan<input name="email" type="email" required value="{{ old('email') }}"><small>Gunakan email yang belum terdaftar.</small></label>
@@ -45,7 +53,7 @@
                 </select></label>
                 <label class="span-two">Kata sandi awal<input name="password" type="password" minlength="8" required><small>Minimal 8 karakter; sampaikan kata sandi awal melalui kanal yang aman.</small></label>
                 <button class="button button-primary employee-save-button" type="submit">Simpan Karyawan</button>
-                <small class="span-two">Email dan nomor karyawan harus unik. Wajah didaftarkan karyawan setelah masuk ke akun.</small>
+                <small class="span-two">Email dan nomor karyawan harus unik. Setelah akun dibuat, tetapkan jadwal dan lokasi kerja.</small>
             </form>
             <div class="notice notice-soft">
                 <strong>Akun belum otomatis memiliki jadwal</strong>
@@ -53,22 +61,21 @@
             </div>
         </article>
         <article class="card section-card">
-            <div class="card-heading"><div><h2>Daftar Karyawan</h2><p>Menonaktifkan akun tidak menghapus histori absensi. Data wajah disimpan sebagai template terenkripsi.</p></div></div>
+            <div class="card-heading"><div><h2>Daftar Karyawan</h2><p>Menonaktifkan akun tidak menghapus histori absensi. Template wajah lama, jika ada, tidak digunakan untuk absensi.</p></div></div>
             <div class="table-wrap"><table><thead><tr><th>Nama</th><th>ID / Jabatan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
                 @forelse($employees as $employee)
                     <tr><td><strong>{{ $employee->name }}</strong><small class="table-sub">{{ $employee->email }}</small></td>
                         <td>{{ $employee->employee_code }}<small class="table-sub">{{ $employee->job_title }}</small></td>
                         <td><span class="pill {{ $employee->is_active ? 'pill-green' : 'pill-red' }}">{{ $employee->is_active ? 'Aktif' : 'Nonaktif' }}</span>
-                            <small class="table-sub">{{ $employee->face_enrolled_at ? 'Wajah terdaftar' : 'Wajah belum terdaftar' }}</small></td>
+                            @if($employee->face_enrolled_at)<small class="table-sub">Template wajah lama tersimpan</small>@endif</td>
                         <td>
-                            @unless($employee->face_enrolled_at)<small class="table-sub">Minta karyawan mendaftar dari perangkatnya setelah login.</small>@endunless
                             <a class="button button-small button-outline" href="{{ route('hr.home', ['section' => 'schedules', 'user_id' => $employee->id]) }}">Atur jadwal</a>
                             <form method="post" action="{{ route('hr.employees.toggle', $employee->id) }}">@csrf @method('PATCH')
                                 <button class="button button-small {{ $employee->is_active ? 'button-danger' : 'button-outline' }}" type="submit">{{ $employee->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
                             </form>
                             @if($employee->face_enrolled_at)
                                 <form method="post" action="{{ route('hr.employees.face.destroy', $employee->id) }}" onsubmit="return confirm('Hapus template wajah karyawan ini?')">@csrf @method('DELETE')
-                                    <button class="button button-small button-danger" type="submit">Hapus wajah</button>
+                                    <button class="button button-small button-danger" type="submit">Hapus template lama</button>
                                 </form>
                             @endif
                             <form method="post" action="{{ route('hr.employees.destroy', $employee->id) }}" data-confirm="Hapus permanen {{ $employee->name }} beserta seluruh jadwal, absensi, koreksi, dan data wajah? Email serta nomor karyawan dapat digunakan kembali." onsubmit="return confirm(this.dataset.confirm)">@csrf @method('DELETE')
@@ -109,10 +116,6 @@
         @empty<p class="empty-state">Belum ada shift.</p>@endforelse
     </div>
 @elseif($section === 'locations')
-    <article class="card section-card">
-        <div class="card-heading"><div><h2>Tambah Lokasi Kantor</h2><p>Ethes Tech sudah menjadi lokasi utama. HR dapat menambahkan lokasi lain untuk pilihan jadwal; radius absensi maksimal 50 meter.</p></div></div>
-        @include('hr.partials.location-form', ['action' => route('hr.locations.store'), 'method' => 'POST', 'location' => null])
-    </article>
     <div class="location-grid">
         @forelse($locations as $location)
             <article class="card section-card">
@@ -127,6 +130,10 @@
             </article>
         @empty<p class="empty-state">Belum ada lokasi kerja.</p>@endforelse
     </div>
+    <article class="card section-card">
+        <div class="card-heading"><div><h2>Tambah Lokasi Kantor</h2><p>Ethes Tech sudah menjadi lokasi utama. HR dapat menambahkan lokasi lain untuk pilihan jadwal; radius absensi maksimal 50 meter.</p></div></div>
+        @include('hr.partials.location-form', ['action' => route('hr.locations.store'), 'method' => 'POST', 'location' => null])
+    </article>
 @elseif($section === 'schedules')
     <article class="card section-card">
         <div class="card-heading"><div><h2>Atur Jadwal Mingguan</h2><p>Semua karyawan tampil di sini. Jadwal satu karyawan per tanggal diperbarui pada baris yang sama, bukan dibuat ganda.</p></div></div>
@@ -330,41 +337,33 @@
             @empty<tr><td colspan="5" class="empty-state">Belum ada pengajuan koreksi.</td></tr>@endforelse
         </tbody></table></div>
     </article>
-@elseif($section === 'reports')
+@elseif(in_array($section, ['attendance-recap', 'reports'], true))
     <article class="card section-card">
-        <div class="card-heading"><div><h2>Rekap Mingguan</h2><p>Jadwal dan absensi dikelompokkan dalam periode kerja Senin sampai Sabtu. Jadwal yang belum dipresensi tetap tampil.</p></div></div>
-        <form class="filter-form" method="get" action="{{ route('hr.home', ['section' => 'reports']) }}">
-            <label>Pilih tanggal dalam minggu<input type="date" name="week" value="{{ $minggu }}" required></label>
-            <button class="button button-primary" type="submit">Tampilkan Rekap Mingguan</button>
-            <span class="filter-period">Periode: {{ \Carbon\Carbon::parse($dari)->format('d M Y') }} – {{ \Carbon\Carbon::parse($sampai)->format('d M Y') }}</span>
-            <a class="button button-outline" href="{{ route('hr.reports.export', ['from' => $dari, 'to' => $sampai]) }}">↓ Export CSV</a>
-        </form>
-        <div class="card-heading"><div><h2>Filter Rentang Tanggal</h2><p>Durasi bersih dihitung dari Clock In hingga Clock Out dikurangi istirahat aktual.</p></div></div>
-        <form class="filter-form" method="get" action="{{ route('hr.home', ['section' => 'reports']) }}">
-            <label>Dari tanggal<input type="date" name="from" value="{{ $dari }}" required></label>
-            <label>Sampai tanggal<input type="date" name="to" value="{{ $sampai }}" required></label>
-            <button class="button button-primary" type="submit">Tampilkan</button>
-        </form>
+        <div class="card-heading"><div><h2>Rekap Absensi</h2><p>Menampilkan jadwal, waktu absensi, keterlambatan, dan durasi kerja bersih untuk rentang yang dipilih.</p></div></div>
+        @include('hr.partials.report-table', ['rows' => $reports, 'compact' => false])
     </article>
+@elseif($section === 'lateness')
+    <article class="card section-card">
+        <div class="card-heading"><div><h2>Perhitungan Keterlambatan</h2><p>Menampilkan Clock In yang melewati jadwal setelah toleransi shift diperhitungkan.</p></div></div>
+        <div class="notice notice-soft"><strong>Rumus</strong><p>Menit terlambat = maksimal 0 dari (Clock In aktual − jadwal masuk − toleransi shift).</p></div>
+        @include('hr.partials.lateness-table', ['rows' => $reports])
+    </article>
+@elseif($section === 'incomplete')
     <article class="card section-card">
         <div class="card-heading">
-            <div><h2>Exception Monitoring</h2><p>Absensi tidak lengkap perlu ditindaklanjuti. Pengajuan perbaikan karyawan diproses melalui Koreksi Absensi.</p></div>
+            <div><h2>Absensi Tidak Lengkap</h2><p>Catatan yang belum lengkap setelah shift selesai. Pengajuan perbaikan karyawan diproses melalui Koreksi Absensi.</p></div>
             <div class="exception-actions">
-                <span class="pill pill-red">{{ $reports->filter(fn ($row) => $row->exception !== null)->count() }} ANOMALI</span>
+                <span class="pill pill-red">{{ $reports->filter(fn ($row) => $row->exception !== null)->count() }} PERLU DITINDAKLANJUTI</span>
                 <a class="button button-small button-outline" href="{{ route('hr.home', ['section' => 'corrections']) }}">Buka Koreksi Absensi</a>
             </div>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Karyawan</th><th>Shift</th><th>Log</th><th>Exception</th></tr></thead><tbody>
+        <div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Karyawan</th><th>Shift</th><th>Log</th><th>Status</th></tr></thead><tbody>
             @forelse($reports->filter(fn ($row) => $row->exception !== null) as $row)
                 <tr><td>{{ \Carbon\Carbon::parse($row->work_date)->format('d M Y') }}</td><td>{{ $row->employee_name }}</td><td>{{ $row->shift_name_snapshot }}</td>
                     <td>IN {{ $row->clock_in_at ? \Carbon\Carbon::parse($row->clock_in_at)->format('H:i') : '—' }} · OUT {{ $row->clock_out_at ? \Carbon\Carbon::parse($row->clock_out_at)->format('d/m H:i') : '—' }}</td>
                     <td><span class="pill pill-red">{{ $row->exception }}</span></td></tr>
-            @empty<tr><td colspan="5" class="empty-state">Tidak ada exception pada periode ini.</td></tr>@endforelse
+            @empty<tr><td colspan="5" class="empty-state">Tidak ada absensi tidak lengkap pada periode ini.</td></tr>@endforelse
         </tbody></table></div>
-    </article>
-    <article class="card section-card">
-        <div class="card-heading"><div><h2>Rekap Laporan Absensi</h2><p>Keterlambatan memperhitungkan toleransi pada snapshot jadwal.</p></div></div>
-        @include('hr.partials.report-table', ['rows' => $reports, 'compact' => false])
     </article>
 @endif
 @endsection

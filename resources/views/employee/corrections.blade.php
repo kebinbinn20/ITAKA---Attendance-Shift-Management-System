@@ -6,7 +6,7 @@
 
 @section('content')
 <article class="card section-card">
-    <div class="card-heading"><div><h2>Ajukan Koreksi Absensi</h2><p>Setiap perubahan menunggu persetujuan HR dan tercatat pada audit trail.</p></div></div>
+    <div class="card-heading"><div><h2>Ajukan Koreksi Absensi</h2><p>Pengajuan koreksi waktu menunggu persetujuan HR dan tercatat pada audit trail. Ini hanya untuk memperbaiki catatan absensi, bukan untuk Clock In biasa atau meminta pengesahan keterlambatan.</p></div></div>
     @if($riwayat->isNotEmpty())
         <form class="form-grid" method="post" action="{{ route('employee.corrections.store') }}">
             @csrf

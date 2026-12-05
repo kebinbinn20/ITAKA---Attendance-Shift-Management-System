@@ -25,7 +25,10 @@
                         ] as [$step, $label, $photoPath, $latitude, $longitude])
                             @if($row->$photoPath && $row->attendance_id)
                                 <div class="attendance-photo-item">
-                                    <a class="button button-outline button-small" href="{{ route('employee.attendance.photo', ['attendance' => $row->attendance_id, 'step' => $step]) }}" target="_blank" rel="noopener">Lihat {{ $label }}</a>
+                                    <button class="button button-outline button-small" type="button"
+                                        data-photo-open
+                                        data-photo-url="{{ route('employee.attendance.photo', ['attendance' => $row->attendance_id, 'step' => $step]) }}"
+                                        data-photo-label="{{ $label }}">Lihat {{ $label }}</button>
                                     @if($row->$latitude && $row->$longitude)
                                         <small>{{ number_format((float) $row->$latitude, 6, '.', '') }}, {{ number_format((float) $row->$longitude, 6, '.', '') }}</small>
                                     @endif
@@ -43,4 +46,38 @@
         @endforelse
     </tbody></table></div>
 </article>
+<div class="photo-viewer-backdrop" data-photo-viewer hidden>
+    <div class="photo-viewer" role="dialog" aria-modal="true" aria-label="Foto absensi">
+        <button class="photo-viewer-close" type="button" data-photo-close aria-label="Kembali ke riwayat">×</button>
+        <img data-photo-image alt="Foto absensi">
+    </div>
+</div>
+<script>
+const photoViewer = document.querySelector('[data-photo-viewer]');
+if (photoViewer) {
+    const photoImage = photoViewer.querySelector('[data-photo-image]');
+    const closePhotoViewer = () => {
+        photoViewer.hidden = true;
+        photoImage.removeAttribute('src');
+        document.body.classList.remove('photo-viewer-open');
+    };
+
+    document.querySelectorAll('[data-photo-open]').forEach((button) => {
+        button.addEventListener('click', () => {
+            photoImage.src = button.dataset.photoUrl;
+            photoImage.alt = `Foto ${button.dataset.photoLabel}`;
+            photoViewer.hidden = false;
+            document.body.classList.add('photo-viewer-open');
+        });
+    });
+
+    photoViewer.querySelector('[data-photo-close]').addEventListener('click', closePhotoViewer);
+    photoViewer.addEventListener('click', (event) => {
+        if (event.target === photoViewer) closePhotoViewer();
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && ! photoViewer.hidden) closePhotoViewer();
+    });
+}
+</script>
 @endsection

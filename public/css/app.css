@@ -222,6 +222,13 @@ tbody tr:hover { background: #fbfcfb; }
 .attendance-photo-links { display: flex; flex-wrap: wrap; gap: 8px; min-width: 150px; }
 .attendance-photo-item { display: grid; justify-items: start; gap: 3px; }
 .attendance-photo-item small { color: var(--muted); font-size: 9px; }
+.photo-viewer-backdrop { position: fixed; z-index: 1100; inset: 0; display: grid; place-items: center; padding: 24px; background: #000e; }
+.photo-viewer-backdrop[hidden] { display: none; }
+.photo-viewer { position: relative; display: grid; width: min(100%, 1000px); height: min(100%, 760px); place-items: center; }
+.photo-viewer img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.photo-viewer-close { position: absolute; z-index: 1; top: 8px; right: 8px; display: grid; width: 42px; height: 42px; place-items: center; border: 1px solid #fff8; border-radius: 50%; background: #111b; color: #fff; font-size: 30px; line-height: 1; cursor: pointer; }
+.photo-viewer-close:hover { background: #333; }
+body.photo-viewer-open { overflow: hidden; }
 @media (max-width: 1050px) {
     .sidebar { width: 215px; flex-basis: 215px; }
     .employee-grid { grid-template-columns: 1fr; }

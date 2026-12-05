@@ -24,9 +24,9 @@ class AttendanceCalculator
     /**
      * Menghitung keterlambatan dari jadwal spesifik karyawan, bukan dari jam baku.
      */
-    public static function menitTerlambat(Carbon $jadwalMasuk, Carbon $aktualMasuk): int
+    public static function menitTerlambat(Carbon $jadwalMasuk, Carbon $aktualMasuk, int $toleransiMenit = 0): int
     {
-        return max(0, intdiv($aktualMasuk->getTimestamp() - $jadwalMasuk->getTimestamp(), 60));
+        return max(0, intdiv($aktualMasuk->getTimestamp() - $jadwalMasuk->getTimestamp(), 60) - $toleransiMenit);
     }
 
     /**

@@ -7,9 +7,7 @@ use App\Support\AttendanceCalculator;
 use App\Support\AttendanceWindow;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -17,20 +15,10 @@ class AttendanceFlowTest extends TestCase
 {
     use RefreshDatabase;
 
-    private array $candidateFaceVector = [];
-
     protected function setUp(): void
     {
         parent::setUp();
-        config()->set('face.service_url', 'http://127.0.0.1:8765');
-        config()->set('face.service_token', 'test-face-token');
         Storage::fake('local');
-        $this->candidateFaceVector = $this->faceVector();
-        Http::fake([
-            'http://127.0.0.1:8765/descriptor' => function () {
-                return Http::response(['descriptor' => $this->candidateFaceVector], 200);
-            },
-        ]);
     }
 
     protected function tearDown(): void
@@ -48,7 +36,9 @@ class AttendanceFlowTest extends TestCase
 
         $this->post(route('employee.attendance.action', 'clock-out'), $this->dataAbsensi($lat, $lon))->assertStatus(422);
         $this->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon))->assertRedirect();
-        $this->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon))->assertStatus(422);
+        $this->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon))
+            ->assertRedirect()
+            ->assertSessionHasErrors('attendance');
         $this->post(route('employee.attendance.action', 'break-out'), $this->dataAbsensi($lat, $lon))->assertStatus(422);
         $this->post(route('employee.attendance.action', 'break-in'), $this->dataAbsensi($lat, $lon))->assertRedirect();
         $this->post(route('employee.attendance.action', 'clock-out'), $this->dataAbsensi($lat, $lon))->assertStatus(422);
@@ -188,19 +178,47 @@ class AttendanceFlowTest extends TestCase
         $this->assertSame('2026-12-05 02:00:00', $scheduledBreak->format('Y-m-d H:i:s'));
     }
 
-    public function test_wajah_yang_tidak_cocok_ditolak_sebelum_absensi_dicatat(): void
+    public function test_absensi_tidak_memerlukan_pencocokan_wajah(): void
     {
-        $this->candidateFaceVector = $this->faceVector(1);
-        [$pegawai, , $lat, $lon] = $this->buatJadwalUntukHariIni();
-        $response = $this->actingAs($pegawai)
-            ->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon));
-        $this->assertDatabaseCount('attendances', 0);
-        $response->assertRedirect()
-            ->assertSessionHasErrors('face_image')
-            ->assertSessionMissing('_old_input.face_image');
+        [$pegawai, $jadwal, $lat, $lon] = $this->buatJadwalUntukHariIni();
+        $this->setAttendanceTime($jadwal, '08:00:00');
+
+        $this->actingAs($pegawai)
+            ->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon))
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Aksi absensi berhasil dicatat.');
+
+        $this->assertDatabaseHas('attendances', [
+            'schedule_id' => $jadwal,
+            'clock_in_latitude' => $lat,
+            'clock_in_longitude' => $lon,
+        ]);
     }
 
-    public function test_hr_dapat_membuat_akun_tanpa_foto_dan_karyawan_mendaftarkan_wajahnya_sendiri(): void
+    public function test_clock_in_menggunakan_kembali_absensi_kosong_yang_dibuat_oleh_koreksi(): void
+    {
+        [$pegawai, $jadwal, $lat, $lon] = $this->buatJadwalUntukHariIni();
+        $this->actingAs($pegawai)->post(route('employee.corrections.store'), [
+            'schedule_id' => $jadwal,
+            'field' => 'clock_in_at',
+            'requested_value' => Carbon::today(config('app.timezone'))->setTime(8, 0)->format('Y-m-d\TH:i'),
+            'reason' => 'Clock In perlu koreksi',
+        ])->assertRedirect();
+
+        $attendanceId = DB::table('attendances')->where('schedule_id', $jadwal)->value('id');
+        $this->assertDatabaseHas('attendances', ['id' => $attendanceId, 'clock_in_at' => null]);
+        $this->setAttendanceTime($jadwal, '08:00:00');
+
+        $this->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon))
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Aksi absensi berhasil dicatat.');
+
+        $this->assertDatabaseHas('attendances', ['id' => $attendanceId, 'clock_in_latitude' => $lat]);
+        $this->assertDatabaseHas('attendance_corrections', ['attendance_id' => $attendanceId, 'status' => 'pending']);
+        $this->assertDatabaseCount('attendances', 1);
+    }
+
+    public function test_hr_dapat_membuat_akun_yang_tidak_memerlukan_pendaftaran_wajah(): void
     {
         $hr = User::create([
             'name' => 'HR Uji', 'email' => 'hr-face@itaka.co.id', 'password' => bcrypt('password'),
@@ -223,28 +241,9 @@ class AttendanceFlowTest extends TestCase
         $this->actingAs(User::findOrFail($pegawai->id))
             ->get(route('employee.home'))
             ->assertOk()
-            ->assertSee('Daftarkan Wajah Anda')
             ->assertSee('tanggal kerja, shift, dan lokasi kantor')
-            ->assertSee('name="biometric_consent"', false)
+            ->assertDontSee('name="biometric_consent"', false)
             ->assertDontSee('Absensi Hari Ini');
-
-        $this->post(route('employee.face.enroll'), [
-            'face_image' => 'data:image/jpeg;base64,ZmFrZQ==',
-            'biometric_consent' => '1',
-        ])->assertRedirect()->assertSessionHas('success');
-
-        $pegawai = DB::table('users')->where('id', $pegawai->id)->first();
-        $this->assertNotNull($pegawai->face_enrolled_at);
-        $this->assertNotNull($pegawai->face_consent_at);
-        $this->assertNotSame(json_encode($this->faceVector(), JSON_THROW_ON_ERROR), $pegawai->face_descriptor);
-        $this->assertEquals(
-            $this->faceVector(),
-            json_decode(Crypt::decryptString($pegawai->face_descriptor), true, 512, JSON_THROW_ON_ERROR)
-        );
-        $this->actingAs(User::findOrFail($pegawai->id));
-        $this->get(route('employee.home'))
-            ->assertOk()
-            ->assertDontSee('Daftarkan Wajah Anda');
     }
 
     public function test_karyawan_dapat_login_dengan_email_tanpa_mendaftarkan_wajah(): void
@@ -269,26 +268,7 @@ class AttendanceFlowTest extends TestCase
         $this->assertAuthenticatedAs($pegawai);
     }
 
-    public function test_pendaftaran_wajah_karyawan_memerlukan_persetujuan(): void
-    {
-        $pegawai = User::create([
-            'name' => 'Pegawai Belum Setuju', 'email' => 'pegawai-consent@itaka.co.id', 'password' => bcrypt('password'),
-            'role' => 'employee', 'employee_code' => 'EMP-CONSENT', 'is_active' => true,
-        ]);
-
-        $this->actingAs($pegawai)->post(route('employee.face.enroll'), [
-            'face_image' => 'data:image/jpeg;base64,ZmFrZQ==',
-        ])->assertSessionHasErrors('biometric_consent');
-
-        $this->assertDatabaseHas('users', [
-            'id' => $pegawai->id,
-            'face_descriptor' => null,
-            'face_enrolled_at' => null,
-            'face_consent_at' => null,
-        ]);
-    }
-
-    public function test_karyawan_tanpa_template_wajah_tidak_dapat_melakukan_absensi(): void
+    public function test_karyawan_tanpa_template_wajah_dapat_melakukan_absensi(): void
     {
         [$pegawai, $jadwal, $lat, $lon] = $this->buatJadwalUntukHariIni();
         DB::table('users')->where('id', $pegawai->id)->update([
@@ -302,9 +282,12 @@ class AttendanceFlowTest extends TestCase
         $this->actingAs($pegawai)
             ->post(route('employee.attendance.action', 'clock-in'), $this->dataAbsensi($lat, $lon))
             ->assertRedirect()
-            ->assertSessionHasErrors('face_image');
+            ->assertSessionHas('success', 'Aksi absensi berhasil dicatat.');
 
-        $this->assertDatabaseCount('attendances', 0);
+        $this->assertDatabaseHas('attendances', [
+            'schedule_id' => $jadwal,
+            'clock_in_at' => Carbon::now(config('app.timezone')),
+        ]);
     }
 
     public function test_karyawan_dapat_melihat_foto_absensi_miliknya_saja(): void
@@ -330,6 +313,7 @@ class AttendanceFlowTest extends TestCase
             ->assertOk()
             ->assertSee('Lihat Clock In')
             ->assertSee('-6.208800, 106.845600')
+            ->assertSee('data-photo-close', false)
             ->assertSee($photoUrl, false);
 
         $pegawaiLain = User::create([
@@ -354,6 +338,24 @@ class AttendanceFlowTest extends TestCase
             ->assertSee('STATUS LOKASI');
     }
 
+    public function test_karyawan_tanpa_pendaftaran_wajah_melihat_tombol_absensi_aktif(): void
+    {
+        [$pegawai, $jadwal] = $this->buatJadwalUntukHariIni();
+        DB::table('users')->where('id', $pegawai->id)->update([
+            'face_descriptor' => null,
+            'face_enrolled_at' => null,
+            'face_consent_at' => null,
+        ]);
+        $pegawai->refresh();
+        $this->setAttendanceTime($jadwal, '08:00:00');
+
+        $this->actingAs($pegawai)->get(route('employee.home'))
+            ->assertOk()
+            ->assertSee('data-attendance-action="clock-in"', false)
+            ->assertDontSee('data-attendance-action="clock-in" disabled', false)
+            ->assertSee('bukan untuk pencocokan identitas');
+    }
+
     public function test_akun_hr_mendapat_petunjuk_saat_membuka_absensi_karyawan(): void
     {
         $hr = User::create([
@@ -373,13 +375,6 @@ class AttendanceFlowTest extends TestCase
             'name' => 'Pegawai Tanpa Jadwal', 'email' => 'pegawai-tanpa-jadwal@itaka.co.id', 'password' => bcrypt('password'),
             'role' => 'employee', 'employee_code' => 'EMP-NO-SCHEDULE', 'is_active' => true,
         ]);
-        DB::table('users')->where('id', $pegawai->id)->update([
-            'face_descriptor' => Crypt::encryptString(json_encode($this->faceVector(), JSON_THROW_ON_ERROR)),
-            'face_enrolled_at' => now(),
-            'face_consent_at' => now(),
-        ]);
-        $pegawai->refresh();
-
         $this->actingAs($pegawai)->get(route('employee.home'))
             ->assertOk()
             ->assertSee('Absensi Saya')
@@ -427,7 +422,7 @@ class AttendanceFlowTest extends TestCase
             'name' => 'HR ITAKA', 'email' => 'hr-portal@itaka.co.id', 'password' => bcrypt('password'), 'role' => 'hr',
             'employee_code' => 'HR-PORTAL', 'is_active' => true,
         ]);
-        foreach (['dashboard', 'employees', 'schedules', 'shifts', 'locations', 'corrections', 'reports'] as $section) {
+        foreach (['dashboard', 'employees', 'schedules', 'shifts', 'locations', 'corrections', 'lateness', 'attendance-recap', 'incomplete', 'reports'] as $section) {
             $this->actingAs($hr)
                 ->get(route('hr.home', ['section' => $section]))
                 ->assertOk();
@@ -436,7 +431,7 @@ class AttendanceFlowTest extends TestCase
             ->get(route('hr.home', ['section' => 'employees']))
             ->assertSee('Master Karyawan')
             ->assertDontSee('name="biometric_consent"', false)
-            ->assertSee('mendaftarkan wajah dari perangkatnya sendiri')
+            ->assertSee('Karyawan dapat langsung login')
             ->assertSee('Akun belum otomatis memiliki jadwal')
             ->assertSee(route('hr.home', ['section' => 'schedules']), false)
             ->assertSee(route('hr.home', ['section' => 'schedules', 'user_id' => $pegawai->id]), false);
@@ -444,11 +439,22 @@ class AttendanceFlowTest extends TestCase
             ->get(route('hr.home', ['section' => 'shifts']))
             ->assertSee('06.00 keesokan hari');
         $this->actingAs($hr)
-            ->get(route('hr.home', ['section' => 'reports']))
-            ->assertSee('Exception Monitoring')
-            ->assertSee('Absensi tidak lengkap perlu ditindaklanjuti')
+            ->get(route('hr.home', ['section' => 'incomplete']))
+            ->assertSee('Absensi Tidak Lengkap')
+            ->assertSee('Catatan yang belum lengkap setelah shift selesai')
             ->assertSee('Buka Koreksi Absensi')
             ->assertSee(route('hr.home', ['section' => 'corrections']), false);
+        $this->actingAs($hr)
+            ->get(route('hr.home', ['section' => 'attendance-recap']))
+            ->assertSee('Rekap Absensi')
+            ->assertSee('Kerja bersih');
+        $this->actingAs($hr)
+            ->get(route('hr.home', ['section' => 'lateness']))
+            ->assertSee('Perhitungan Keterlambatan')
+            ->assertSee('Jadwal Masuk')
+            ->assertSee('Toleransi')
+            ->assertSee(route('hr.home', ['section' => 'attendance-recap']), false)
+            ->assertSee(route('hr.home', ['section' => 'incomplete']), false);
         $this->actingAs($hr)
             ->get(route('hr.home', ['section' => 'schedules', 'user_id' => $pegawai->id]))
             ->assertOk()
@@ -460,6 +466,49 @@ class AttendanceFlowTest extends TestCase
             ->assertHeader('content-type', 'text/csv; charset=UTF-8');
 
         $this->actingAs($pegawai)->get(route('hr.home'))->assertForbidden();
+    }
+
+    public function test_hr_memisahkan_keterlambatan_rekap_dan_absensi_tidak_lengkap(): void
+    {
+        [$pegawai, $jadwal] = $this->buatJadwalUntukHariIni();
+        $tanggal = Carbon::today(config('app.timezone'))->toDateString();
+        DB::table('attendances')->insert([
+            'schedule_id' => $jadwal,
+            'clock_in_at' => $tanggal.' 08:10:00',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        Carbon::setTestNow(Carbon::parse($tanggal.' 18:00:00', config('app.timezone')));
+
+        $hr = User::create([
+            'name' => 'HR Pemisahan Laporan', 'email' => 'hr-report-separation@itaka.co.id',
+            'password' => bcrypt('password'), 'role' => 'hr', 'employee_code' => 'HR-REPORT-SEPARATION',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($hr)
+            ->get(route('hr.home', ['section' => 'lateness', 'from' => $tanggal, 'to' => $tanggal]))
+            ->assertOk()
+            ->assertSee('Perhitungan Keterlambatan')
+            ->assertSee('Pegawai Uji')
+            ->assertSee('08:00')
+            ->assertSee('08:10')
+            ->assertSee('10 menit')
+            ->assertDontSee('Clock Out belum ada');
+
+        $this->get(route('hr.home', ['section' => 'attendance-recap', 'from' => $tanggal, 'to' => $tanggal]))
+            ->assertOk()
+            ->assertSee('Rekap Absensi')
+            ->assertSee('Pegawai Uji')
+            ->assertSee('08:10')
+            ->assertDontSee('Terlambat')
+            ->assertDontSee('Clock Out belum ada');
+
+        $this->get(route('hr.home', ['section' => 'incomplete', 'from' => $tanggal, 'to' => $tanggal]))
+            ->assertOk()
+            ->assertSee('Absensi Tidak Lengkap')
+            ->assertSee('Pegawai Uji')
+            ->assertSee('Clock Out belum ada');
     }
 
     public function test_get_ke_url_keputusan_koreksi_hr_mengembalikan_ke_daftar_koreksi(): void
@@ -477,6 +526,10 @@ class AttendanceFlowTest extends TestCase
     public function test_menu_karyawan_membuka_halaman_absensi_riwayat_dan_koreksi_terpisah(): void
     {
         [$pegawai] = $this->buatJadwalUntukHariIni();
+        $this->actingAs($pegawai)
+            ->get('/employee/attendance/')
+            ->assertRedirect(route('employee.home'));
+
         $this->actingAs($pegawai)
             ->get(route('employee.home'))
             ->assertOk()
@@ -867,8 +920,8 @@ class AttendanceFlowTest extends TestCase
         $this->actingAs($hr)
             ->get(route('hr.home', ['section' => 'reports', 'week' => '2026-10-10']))
             ->assertOk()
-            ->assertSee('Rekap Mingguan')
-            ->assertSee('Periode: 05 Oct 2026 – 10 Oct 2026')
+            ->assertSee('Rekap Absensi')
+            ->assertSee('Periode laporan 05 Oct 2026 – 10 Oct 2026')
             ->assertSee('Pegawai Uji')
             ->assertSee('Malam Uji');
 
@@ -1048,12 +1101,6 @@ class AttendanceFlowTest extends TestCase
             'name' => 'Pegawai Uji', 'email' => uniqid('pegawai-').'@itaka.co.id', 'password' => bcrypt('password'),
             'role' => 'employee', 'employee_code' => uniqid('EMP-'), 'is_active' => true,
         ]);
-        DB::table('users')->where('id', $pegawai->id)->update([
-            'face_descriptor' => Crypt::encryptString(json_encode($this->faceVector(), JSON_THROW_ON_ERROR)),
-            'face_enrolled_at' => now(),
-            'face_consent_at' => now(),
-        ]);
-        $pegawai->refresh();
         $lokasi = $this->buatLokasi();
         $shift = DB::table('shifts')->insertGetId([
             'name' => uniqid('Shift Uji '), 'start_time' => '08:00', 'end_time' => '17:00',
@@ -1080,7 +1127,7 @@ class AttendanceFlowTest extends TestCase
         return [
             'latitude' => $latitude,
             'longitude' => $longitude,
-            'face_image' => $this->jpegDataUri(),
+            'attendance_photo' => $this->jpegDataUri(),
         ];
     }
 
@@ -1106,14 +1153,6 @@ class AttendanceFlowTest extends TestCase
     {
         $date = DB::table('schedules')->where('id', $scheduleId)->value('work_date');
         Carbon::setTestNow(Carbon::parse($date.' '.$time, config('app.timezone')));
-    }
-
-    private function faceVector(int $index = 0): array
-    {
-        $vector = array_fill(0, 128, 0.0);
-        $vector[$index] = 1.0;
-
-        return $vector;
     }
 
     /** Membuat titik lokasi kantor untuk foreign key pada pengujian. */

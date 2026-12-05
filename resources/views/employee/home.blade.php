@@ -42,27 +42,13 @@
     <article class="card section-card">
         <div class="card-heading"><div><h2>Jadwal kerja belum dibuat</h2><p>Akun karyawan sudah aktif, tetapi absensi memerlukan jadwal yang ditetapkan HR.</p></div></div>
         <div class="notice notice-soft"><strong>Langkah berikutnya</strong><p>Minta HR menetapkan tanggal kerja, shift, dan lokasi kantor melalui menu Jadwal Shift. Setelah jadwal muncul di sini, tombol Clock In akan tersedia sesuai waktunya.</p></div>
-        @unless($faceEnrolled)
-            <p class="table-sub">Wajah juga perlu didaftarkan dari perangkat Anda sebelum dapat melakukan absensi.</p>
-        @endunless
     </article>
 @endif
 
-@unless($faceEnrolled)
-    <article class="card section-card">
-        <div class="card-heading"><div><h2>Daftarkan Wajah Anda</h2><p>Pendaftaran wajah cukup satu kali dari perangkat berkamera. Setelah tersimpan, wajah ini digunakan untuk mencocokkan absensi tanpa perlu daftar ulang; absensi tetap memerlukan lokasi kantor.</p></div></div>
-        <form class="form-grid" method="post" action="{{ route('employee.face.enroll') }}">
-            @csrf
-            @include('partials.face-capture', ['faceConsentLabel' => 'Saya menyetujui penggunaan data wajah untuk verifikasi absensi.'])
-            <button class="button button-primary" type="submit" data-face-submit disabled>Daftarkan Wajah</button>
-            <small class="span-two">Centang persetujuan untuk membuka kamera. Template wajah terenkripsi disimpan setelah pendaftaran berhasil.</small>
-        </form>
-    </article>
-@else
 @if($jadwalHariIni || $jadwalAktif)
 <div class="employee-grid">
     <article class="card terminal-card">
-        <div class="card-heading"><div><h2>Absensi Hari Ini</h2><p>Simpan setiap tahap satu kali; tahap berikutnya terbuka sesuai jadwal.</p></div><span class="icon-badge">✓</span></div>
+        <div class="card-heading"><div><h2>Absensi Hari Ini</h2><p>Login, jadwal, dan lokasi digunakan untuk mencatat absensi; verifikasi HR hanya untuk koreksi.</p></div><span class="icon-badge">✓</span></div>
         <div class="action-grid">
             @foreach([
                 ['clock-in', 'CLOCK IN', 'Mulai jam kerja', 'green', !$jadwalHariIni || $sudahMasuk || $jadwalAktif],
@@ -105,7 +91,7 @@
                     data-location-longitude="{{ $lokasiPresensi->longitude }}"
                     data-location-radius="{{ $lokasiPresensi->radius_meters }}">
                     @csrf
-                    <input type="hidden" name="latitude"><input type="hidden" name="longitude"><input type="hidden" name="face_image" data-face-image>
+                    <input type="hidden" name="latitude"><input type="hidden" name="longitude"><input type="hidden" data-face-image>
                     <input type="hidden" name="attendance_photo" data-attendance-photo>
                     <button class="action-tile {{ $color }}" type="submit" data-attendance-action="{{ $action }}" {{ $disabled ? 'disabled' : '' }}>
                         <span class="action-symbol">{{ ['clock-in' => '↳', 'break-in' => '☕', 'break-out' => '◷', 'clock-out' => '↗'][$action] }}</span>
@@ -120,7 +106,7 @@
                 </form>
             @endforeach
         </div>
-        <div class="geo-note"><span class="geo-icon">◎</span><div><strong>Pemeriksaan wajah dan lokasi saat absensi</strong><p>Clock In dibuka 30 menit sebelum shift, Break In/Out mengikuti jadwal ±15 menit, dan Clock Out dibuka saat jam pulang. Foto dan koordinat disimpan sebagai bukti absensi dan dapat dilihat di Riwayat Kehadiran. Sistem belum mendeteksi keaslian wajah, jadi jangan membagikan foto/video wajah atau akun Anda.</p></div></div>
+        <div class="geo-note"><span class="geo-icon">◎</span><div><strong>Foto bukti dan pemeriksaan lokasi</strong><p>Clock In dibuka 30 menit sebelum shift dan tetap dapat dilakukan setelah jam masuk selama shift belum berakhir. Break In/Out mengikuti jadwal ±15 menit, sedangkan Clock Out dibuka saat jam pulang. Foto dan koordinat disimpan sebagai bukti absensi, bukan untuk pencocokan identitas, dan dapat dilihat di Riwayat Kehadiran.</p></div></div>
     </article>
 
     <article class="card result-card">
@@ -136,10 +122,12 @@
         @endphp
         @if($absensi && $absensi->clock_in_at)
             @php
-                $jadwalMasuk = \Carbon\Carbon::parse($jadwalAktif ? $jadwalAktif->scheduled_start_at : $jadwalHariIni->scheduled_start_at);
-                $aktualMasuk = \Carbon\Carbon::parse($absensi->clock_in_at);
-                $telat = max(0, intdiv($aktualMasuk->getTimestamp() - $jadwalMasuk->getTimestamp(), 60)
-                    - ($jadwalAktif ? $jadwalAktif->late_grace_minutes_snapshot : $jadwalHariIni->late_grace_minutes_snapshot));
+                $jadwal = $jadwalAktif ?: $jadwalHariIni;
+                $telat = \App\Support\AttendanceCalculator::menitTerlambat(
+                    \Carbon\Carbon::parse($jadwal->scheduled_start_at),
+                    \Carbon\Carbon::parse($absensi->clock_in_at),
+                    (int) $jadwal->late_grace_minutes_snapshot
+                );
             @endphp
         @endif
         <div class="metric-row">
@@ -153,8 +141,12 @@
             <div class="metric metric-green"><small>Durasi Kerja Bersih</small><strong>
                 @if($absensi && $absensi->clock_in_at && $absensi->clock_out_at)
                     @php
-                        $menit = max(0, intdiv(strtotime($absensi->clock_out_at) - strtotime($absensi->clock_in_at), 60)
-                            - ($absensi->break_in_at && $absensi->break_out_at ? max(0, intdiv(strtotime($absensi->break_out_at) - strtotime($absensi->break_in_at), 60)) : 0));
+                        $menit = \App\Support\AttendanceCalculator::menitKerjaBersih(
+                            \Carbon\Carbon::parse($absensi->clock_in_at),
+                            \Carbon\Carbon::parse($absensi->clock_out_at),
+                            $absensi->break_in_at ? \Carbon\Carbon::parse($absensi->break_in_at) : null,
+                            $absensi->break_out_at ? \Carbon\Carbon::parse($absensi->break_out_at) : null
+                        );
                     @endphp
                     {{ intdiv($menit, 60) }}j {{ $menit % 60 }}m
                 @else
@@ -166,6 +158,4 @@
     </article>
 </div>
 @endif
-@endunless
-
 @endsection

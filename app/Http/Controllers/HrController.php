@@ -22,7 +22,10 @@ class HrController extends Controller
     public function index(Request $request, ?string $section = null): View
     {
         $section = $section ?: 'dashboard';
-        abort_unless(in_array($section, ['dashboard', 'employees', 'shifts', 'locations', 'schedules', 'corrections', 'reports'], true), 404);
+        abort_unless(in_array($section, [
+            'dashboard', 'employees', 'shifts', 'locations', 'schedules', 'corrections',
+            'lateness', 'attendance-recap', 'incomplete', 'reports',
+        ], true), 404);
 
         $employees = DB::table('users')
             ->where('role', 'employee')
@@ -103,15 +106,16 @@ class HrController extends Controller
             ->get();
 
         $weekInput = $request->validate(['week' => ['nullable', 'date']])['week'] ?? null;
-        if ($section === 'reports' && $weekInput) {
+        $sectionLaporan = in_array($section, ['lateness', 'attendance-recap', 'incomplete', 'reports'], true);
+        if ($sectionLaporan && $weekInput) {
             $tanggalMinggu = Carbon::parse($weekInput, config('app.timezone'));
             $dari = $tanggalMinggu->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
             $sampai = $tanggalMinggu->copy()->startOfWeek(Carbon::MONDAY)->addDays(5)->toDateString();
         } else {
-            $defaultDari = $section === 'reports'
+            $defaultDari = $sectionLaporan
                 ? $hariIni->copy()->startOfWeek(Carbon::MONDAY)->toDateString()
                 : $hariIni->copy()->startOfMonth()->toDateString();
-            $defaultSampai = $section === 'reports'
+            $defaultSampai = $sectionLaporan
                 ? $hariIni->copy()->startOfWeek(Carbon::MONDAY)->addDays(5)->toDateString()
                 : $hariIni->toDateString();
             $dari = $request->query('from', $defaultDari);
@@ -119,7 +123,7 @@ class HrController extends Controller
         }
         $minggu = $weekInput ?? $dari;
         $reports = collect();
-        if ($section === 'reports' || $section === 'dashboard') {
+        if ($sectionLaporan || $section === 'dashboard') {
             $reports = DB::table('schedules')
                 ->join('users', 'users.id', '=', 'schedules.user_id')
                 ->join('shifts', 'shifts.id', '=', 'schedules.shift_id')
@@ -132,7 +136,11 @@ class HrController extends Controller
                 ->map(function ($baris) {
                     $jadwalMasuk = Carbon::parse($baris->scheduled_start_at, config('app.timezone'));
                     $baris->late_minutes = $baris->clock_in_at
-                        ? max(0, AttendanceCalculator::menitTerlambat($jadwalMasuk, Carbon::parse($baris->clock_in_at, config('app.timezone'))) - $baris->late_grace_minutes_snapshot)
+                        ? AttendanceCalculator::menitTerlambat(
+                            $jadwalMasuk,
+                            Carbon::parse($baris->clock_in_at, config('app.timezone')),
+                            (int) $baris->late_grace_minutes_snapshot
+                        )
                         : null;
                     $baris->net_minutes = $baris->clock_in_at && $baris->clock_out_at
                         ? AttendanceCalculator::menitKerjaBersih(
@@ -197,7 +205,7 @@ class HrController extends Controller
             'updated_at' => now(),
         ]);
 
-        return back()->with('success', 'Akun berhasil dibuat. Langkah berikutnya: atur jadwal dan lokasi kerja di menu Jadwal Shift; karyawan mendaftarkan wajah setelah login.');
+        return back()->with('success', 'Akun berhasil dibuat. Langkah berikutnya: atur jadwal dan lokasi kerja di menu Jadwal Shift.');
     }
 
     /**
@@ -751,7 +759,11 @@ class HrController extends Controller
             foreach ($rows as $row) {
                 $masukJadwal = Carbon::parse($row->scheduled_start_at, config('app.timezone'));
                 $terlambat = $row->clock_in_at
-                    ? max(0, AttendanceCalculator::menitTerlambat($masukJadwal, Carbon::parse($row->clock_in_at, config('app.timezone'))) - $row->late_grace_minutes_snapshot)
+                    ? AttendanceCalculator::menitTerlambat(
+                        $masukJadwal,
+                        Carbon::parse($row->clock_in_at, config('app.timezone')),
+                        (int) $row->late_grace_minutes_snapshot
+                    )
                     : '';
                 $durasi = $row->clock_in_at && $row->clock_out_at
                     ? AttendanceCalculator::menitKerjaBersih(
@@ -778,5 +790,4 @@ class HrController extends Controller
             fclose($output);
         }, 'rekap-absensi.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
-
 }

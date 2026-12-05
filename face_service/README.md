@@ -5,6 +5,11 @@ The face service runs on the same computer as Laravel and binds only to
 matching; they are not sent to a third-party service or written to disk.
 Laravel stores only an encrypted 128-number face descriptor.
 
+The attendance workflow does not require this service. Clock actions use the
+authenticated employee account, assigned schedule, and location check; the
+attendance photo is retained as evidence and is not matched against a face
+template.
+
 ## Setup on Windows
 
 1. Install Python 3.11 or 3.12 (64-bit) and make sure `python` is available
@@ -22,18 +27,19 @@ Laravel stores only an encrypted 128-number face descriptor.
    php artisan migrate
    ```
 
-4. Put the same long random token in the project `.env` as
-   `FACE_SERVICE_TOKEN`, then set it in the PowerShell session used to run the
-   service:
+4. Put a long random token in the project `.env` as `FACE_SERVICE_TOKEN`, then
+   start the face service from the project root in a separate PowerShell window:
 
    ```powershell
-   $env:FACE_SERVICE_TOKEN = 'use-the-same-random-value-as-in-dot-env'
-   .\face_service\.venv\Scripts\python.exe .\face_service\app.py
+   .\face_service\start.ps1
    ```
 
-5. Start Laravel separately with `php artisan serve`. For production, serve
-   the application over HTTPS because browsers require a secure context for
-   camera and location access.
+   The script reads the token from `.env` without printing it. Keep this window
+   open while using face enrollment or attendance.
+
+5. Start Laravel separately with `php artisan serve`. For production, serve the
+   application over HTTPS because browsers require a secure context for camera
+   and location access.
 
 Configure these values in `.env`:
 
