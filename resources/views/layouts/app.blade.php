@@ -25,6 +25,7 @@
                     'corrections' => ['Koreksi Absensi', 'corrections'],
                     'lateness' => ['Keterlambatan', 'clock'],
                     'attendance-recap' => ['Rekap Absensi', 'reports'],
+                    'employee-recap' => ['Rekap per Karyawan', 'employees'],
                     'incomplete' => ['Absensi Tidak Lengkap', 'corrections'],
                 ] as $key => [$label, $icon])
                     <a class="{{ (($section ?? 'dashboard') === $key || (($section ?? '') === 'reports' && $key === 'attendance-recap')) ? 'active' : '' }}" href="{{ route('hr.home', ['section' => $key === 'dashboard' ? null : $key]) }}">

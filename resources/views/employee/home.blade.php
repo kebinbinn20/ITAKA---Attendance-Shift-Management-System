@@ -41,7 +41,7 @@
 @if(! $jadwalHariIni && ! $jadwalAktif)
     <article class="card section-card">
         <div class="card-heading"><div><h2>Jadwal kerja belum dibuat</h2><p>Akun karyawan sudah aktif, tetapi absensi memerlukan jadwal yang ditetapkan HR.</p></div></div>
-        <div class="notice notice-soft"><strong>Langkah berikutnya</strong><p>Minta HR menetapkan tanggal kerja, shift, dan lokasi kantor melalui menu Jadwal Shift. Setelah jadwal muncul di sini, tombol Clock In akan tersedia sesuai waktunya.</p></div>
+        <div class="notice notice-soft"><strong>Belum dijadwalkan bukan otomatis libur resmi</strong><p>Minggu merupakan libur rutin. Untuk tanggal Senin–Sabtu, minta HR menetapkan tanggal kerja, shift, dan lokasi kantor jika Anda dijadwalkan bekerja; tanpa jadwal, sistem tidak membuka absensi dan tanggal tersebut tidak dihitung sebagai absensi.</p></div>
     </article>
 @endif
 
@@ -106,6 +106,9 @@
                 </form>
             @endforeach
         </div>
+        @if($sudahPulang)
+            <div class="notice notice-soft"><strong>Absensi shift ini sudah selesai</strong><p>Aksi kamera untuk shift ini sudah ditutup. Jika ada waktu yang perlu diperbaiki, ajukan melalui menu Koreksi Absensi.</p></div>
+        @endif
         <div class="geo-note"><span class="geo-icon">◎</span><div><strong>Foto bukti dan pemeriksaan lokasi</strong><p>Clock In dibuka 30 menit sebelum shift dan tetap dapat dilakukan setelah jam masuk selama shift belum berakhir. Break In/Out mengikuti jadwal ±15 menit, sedangkan Clock Out dibuka saat jam pulang. Foto dan koordinat disimpan sebagai bukti absensi, bukan untuk pencocokan identitas, dan dapat dilihat di Riwayat Kehadiran.</p></div></div>
     </article>
 

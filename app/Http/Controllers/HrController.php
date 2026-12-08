@@ -24,7 +24,7 @@ class HrController extends Controller
         $section = $section ?: 'dashboard';
         abort_unless(in_array($section, [
             'dashboard', 'employees', 'shifts', 'locations', 'schedules', 'corrections',
-            'lateness', 'attendance-recap', 'incomplete', 'reports',
+            'lateness', 'attendance-recap', 'employee-recap', 'incomplete', 'reports',
         ], true), 404);
 
         $employees = DB::table('users')
@@ -54,9 +54,9 @@ class HrController extends Controller
         $scheduleWeekInput = $request->validate(['schedule_week' => ['nullable', 'date']])['schedule_week']
             ?? $hariIni->toDateString();
         $scheduleWeekStart = Carbon::parse($scheduleWeekInput, config('app.timezone'))->startOfWeek(Carbon::MONDAY);
-        $scheduleWeekEnd = $scheduleWeekStart->copy()->addDays(5);
-        $namaHari = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-        $weekDays = collect(range(0, 5))->map(function ($offset) use ($scheduleWeekStart, $namaHari) {
+        $scheduleWeekEnd = $scheduleWeekStart->copy()->addDays(6);
+        $namaHari = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+        $weekDays = collect(range(0, 6))->map(function ($offset) use ($scheduleWeekStart, $namaHari) {
             $date = $scheduleWeekStart->copy()->addDays($offset);
 
             return (object) [
@@ -106,7 +106,7 @@ class HrController extends Controller
             ->get();
 
         $weekInput = $request->validate(['week' => ['nullable', 'date']])['week'] ?? null;
-        $sectionLaporan = in_array($section, ['lateness', 'attendance-recap', 'incomplete', 'reports'], true);
+        $sectionLaporan = in_array($section, ['lateness', 'attendance-recap', 'employee-recap', 'incomplete', 'reports'], true);
         if ($sectionLaporan && $weekInput) {
             $tanggalMinggu = Carbon::parse($weekInput, config('app.timezone'));
             $dari = $tanggalMinggu->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
@@ -162,6 +162,23 @@ class HrController extends Controller
                     return $baris;
                 });
         }
+        $employeeReports = $section === 'employee-recap'
+            ? $reports->groupBy('user_id')->map(function ($rows) {
+                $first = $rows->first();
+                $terlambat = $rows->filter(fn ($row) => $row->late_minutes !== null && $row->late_minutes > 0);
+                $durasiTercatat = $rows->filter(fn ($row) => $row->net_minutes !== null);
+
+                return (object) [
+                    'employee_name' => $first->employee_name,
+                    'scheduled_days' => $rows->count(),
+                    'clocked_in_days' => $rows->filter(fn ($row) => $row->clock_in_at !== null)->count(),
+                    'completed_days' => $rows->filter(fn ($row) => $row->clock_in_at !== null && $row->clock_out_at !== null)->count(),
+                    'late_days' => $terlambat->count(),
+                    'late_minutes' => $terlambat->sum('late_minutes'),
+                    'net_minutes' => $durasiTercatat->sum('net_minutes'),
+                ];
+            })->sortBy('employee_name')->values()
+            : collect();
 
         $stats = [
             'employees' => $employees->count(),
@@ -173,7 +190,7 @@ class HrController extends Controller
         return view('hr.index', compact(
             'section', 'employees', 'shifts', 'quickScheduleShifts', 'locations', 'scheduleLocations', 'defaultScheduleLocationId',
             'scheduleWeekStart', 'scheduleWeekEnd', 'weekDays', 'weeklyScheduleMap', 'schedules', 'corrections',
-            'reports', 'stats', 'dari', 'sampai', 'minggu'
+            'reports', 'employeeReports', 'stats', 'dari', 'sampai', 'minggu'
         ));
     }
 

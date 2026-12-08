@@ -29,12 +29,13 @@ Setelah masuk sebagai HR, periksa titik peta Kantor Pusat, kelola shift, buat ak
 ## Aturan bisnis
 
 - Shift awal: Pagi 08.00–17.00, Siang 14.00–23.00, Malam 22.00–06.00. HR dapat mengubah jam, istirahat, toleransi keterlambatan, titik kantor, dan radius geofence.
+- Minggu adalah libur rutin dan tidak dapat dijadwalkan. Hari Senin–Sabtu tanpa shift berarti belum dijadwalkan, bukan otomatis libur resmi; tanggal tanpa jadwal tidak membuka absensi dan tidak dihitung sebagai absensi.
 - Satu jadwal per karyawan per tanggal kerja. Shift lintas hari menyimpan tanggal pulang H+1 pada kolom `DATETIME`.
 - Snapshot shift dan lokasi pada jadwal menjaga perubahan konfigurasi berikutnya agar tidak mengubah histori jadwal.
 - Absensi mengikuti urutan Clock In → Break In → Break Out → Clock Out. Satu jadwal hanya menerima satu periode istirahat.
 - Keterlambatan dibandingkan dengan jam mulai jadwal dan toleransi shift. Durasi bersih dihitung dari waktu aktual, dikurangi durasi istirahat aktual yang tercatat.
 - Koreksi absensi menunggu persetujuan HR. Nilai lama, permintaan, alasan, pemeriksa, waktu keputusan, dan catatan tersimpan sebagai audit trail.
-- Rekap menampilkan exception setelah waktu jadwal berakhir dan dapat diekspor sebagai CSV.
+- Rekap menyediakan ringkasan absensi, rekap per karyawan, keterlambatan, dan absensi tidak lengkap; laporan dapat difilter berdasarkan rentang tanggal dan rekap dapat diekspor sebagai CSV.
 
 **Catatan durasi:** Shift Malam 22.00–06.00 hanya memiliki rentang 8 jam. Dengan istirahat 1 jam, durasi bersihnya 7 jam. Jika semua shift harus menyediakan 9 jam rentang kerja, HR perlu menyesuaikan waktu pulang Shift Malam.
 

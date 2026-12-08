@@ -48,6 +48,14 @@ class AttendanceFlowTest extends TestCase
         $this->setAttendanceTime($jadwal, '17:00:00');
         $this->post(route('employee.attendance.action', 'clock-out'), $this->dataAbsensi($lat, $lon))->assertRedirect();
 
+        $this->get(route('employee.home'))
+            ->assertOk()
+            ->assertSee('Absensi shift ini sudah selesai')
+            ->assertSee('data-attendance-action="clock-in" disabled', false)
+            ->assertSee('data-attendance-action="break-in" disabled', false)
+            ->assertSee('data-attendance-action="break-out" disabled', false)
+            ->assertSee('data-attendance-action="clock-out" disabled', false);
+
         $jamPulang = DB::table('attendances')->where('schedule_id', $jadwal)->value('clock_out_at');
         $this->assertNotNull($jamPulang);
         $this->assertDatabaseHas('attendances', [
@@ -381,7 +389,7 @@ class AttendanceFlowTest extends TestCase
             ->assertSee('PORTAL KARYAWAN · ITAKA')
             ->assertSee('SESI ABSENSI BELUM DIBUKA')
             ->assertSee('Jadwal kerja belum dibuat')
-            ->assertSee('tanggal kerja, shift, dan lokasi kantor')
+            ->assertSee('Belum dijadwalkan bukan otomatis libur resmi')
             ->assertDontSee('CLOCK IN');
     }
 
@@ -422,7 +430,7 @@ class AttendanceFlowTest extends TestCase
             'name' => 'HR ITAKA', 'email' => 'hr-portal@itaka.co.id', 'password' => bcrypt('password'), 'role' => 'hr',
             'employee_code' => 'HR-PORTAL', 'is_active' => true,
         ]);
-        foreach (['dashboard', 'employees', 'schedules', 'shifts', 'locations', 'corrections', 'lateness', 'attendance-recap', 'incomplete', 'reports'] as $section) {
+        foreach (['dashboard', 'employees', 'schedules', 'shifts', 'locations', 'corrections', 'lateness', 'attendance-recap', 'employee-recap', 'incomplete', 'reports'] as $section) {
             $this->actingAs($hr)
                 ->get(route('hr.home', ['section' => $section]))
                 ->assertOk();
@@ -449,6 +457,11 @@ class AttendanceFlowTest extends TestCase
             ->assertSee('Rekap Absensi')
             ->assertSee('Kerja bersih');
         $this->actingAs($hr)
+            ->get(route('hr.home', ['section' => 'employee-recap']))
+            ->assertSee('Rekap per Karyawan')
+            ->assertSee('Total Terlambat')
+            ->assertSee('Absensi Lengkap');
+        $this->actingAs($hr)
             ->get(route('hr.home', ['section' => 'lateness']))
             ->assertSee('Perhitungan Keterlambatan')
             ->assertSee('Jadwal Masuk')
@@ -458,7 +471,9 @@ class AttendanceFlowTest extends TestCase
         $this->actingAs($hr)
             ->get(route('hr.home', ['section' => 'schedules', 'user_id' => $pegawai->id]))
             ->assertOk()
-            ->assertSee('value="'.$pegawai->id.'" selected', false);
+            ->assertSee('value="'.$pegawai->id.'" selected', false)
+            ->assertSee('LIBUR MINGGU')
+            ->assertSee('bukan otomatis libur resmi.');
         $tanggal = Carbon::today(config('app.timezone'))->toDateString();
         $this->actingAs($hr)
             ->get(route('hr.reports.export', ['from' => $tanggal, 'to' => $tanggal]))
@@ -509,6 +524,36 @@ class AttendanceFlowTest extends TestCase
             ->assertSee('Absensi Tidak Lengkap')
             ->assertSee('Pegawai Uji')
             ->assertSee('Clock Out belum ada');
+    }
+
+    public function test_hr_dapat_melihat_rekap_kehadiran_dan_keterlambatan_per_karyawan(): void
+    {
+        [$pegawai, $jadwal] = $this->buatJadwalUntukHariIni();
+        $tanggal = Carbon::today(config('app.timezone'))->toDateString();
+        DB::table('attendances')->insert([
+            'schedule_id' => $jadwal,
+            'clock_in_at' => $tanggal.' 08:10:00',
+            'break_in_at' => $tanggal.' 12:00:00',
+            'break_out_at' => $tanggal.' 13:00:00',
+            'clock_out_at' => $tanggal.' 17:00:00',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        Carbon::setTestNow(Carbon::parse($tanggal.' 18:00:00', config('app.timezone')));
+        $hr = User::create([
+            'name' => 'HR Rekap Karyawan', 'email' => 'hr-employee-recap@itaka.co.id',
+            'password' => bcrypt('password'), 'role' => 'hr', 'employee_code' => 'HR-EMPLOYEE-RECAP',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($hr)
+            ->get(route('hr.home', ['section' => 'employee-recap', 'from' => $tanggal, 'to' => $tanggal]))
+            ->assertOk()
+            ->assertSee('Rekap per Karyawan')
+            ->assertSee($pegawai->name)
+            ->assertSee('<td>1</td>', false)
+            ->assertSee('10 menit')
+            ->assertSee('7j 50m');
     }
 
     public function test_get_ke_url_keputusan_koreksi_hr_mengembalikan_ke_daftar_koreksi(): void
@@ -836,7 +881,7 @@ class AttendanceFlowTest extends TestCase
             ->assertSee('Pagi')
             ->assertSee('Siang')
             ->assertSee('Malam')
-            ->assertDontSee('Minggu<small', false)
+            ->assertSee('Minggu<small', false)
             ->assertSee('data-schedule-add-toggle', false)
             ->assertSee('name="shift_id" value="'.$shiftIds['Malam'].'"', false);
         $this->assertSame(6, substr_count($response->getContent(), 'class="schedule-add-options"'));
@@ -910,7 +955,7 @@ class AttendanceFlowTest extends TestCase
         $schedulePage = $this->actingAs($hr)
             ->get(route('hr.home', ['section' => 'schedules', 'schedule_week' => '2026-10-10']))
             ->assertOk()
-            ->assertSee('Periode 05 Oct 2026 – 10 Oct 2026')
+            ->assertSee('Periode 05 Oct 2026 – 11 Oct 2026')
             ->assertSeeInOrder(['Atur Jadwal Mingguan', 'Rincian Jadwal Minggu Ini', 'Informasi Penjadwalan'])
             ->assertDontSee('Tambah Jadwal Manual')
             ->assertSee('data-schedule-edit-toggle', false)

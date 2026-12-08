@@ -5,7 +5,8 @@
         'dashboard' => 'Dashboard HR', 'employees' => 'Master Karyawan', 'shifts' => 'Pengaturan Shift',
         'locations' => 'Lokasi Kantor', 'schedules' => 'Jadwal Shift',
         'corrections' => 'Koreksi Absensi', 'lateness' => 'Keterlambatan',
-        'attendance-recap' => 'Rekap Absensi', 'incomplete' => 'Absensi Tidak Lengkap',
+        'attendance-recap' => 'Rekap Absensi', 'employee-recap' => 'Rekap per Karyawan',
+        'incomplete' => 'Absensi Tidak Lengkap',
         'reports' => 'Rekap Absensi',
     ][$section];
 @endphp
@@ -14,10 +15,10 @@
 @section('subheading', 'Administrasi kehadiran dan pengaturan tenaga kerja ITAKA')
 
 @section('content')
-@if(in_array($section, ['lateness', 'attendance-recap', 'incomplete', 'reports'], true))
+@if(in_array($section, ['lateness', 'attendance-recap', 'employee-recap', 'incomplete', 'reports'], true))
     @include('hr.partials.report-filters', [
         'section' => $section,
-        'showExport' => in_array($section, ['attendance-recap', 'reports'], true),
+        'showExport' => in_array($section, ['attendance-recap', 'employee-recap', 'reports'], true),
     ])
 @endif
 @if($section === 'dashboard')
@@ -142,6 +143,7 @@
             <button class="button button-primary" type="submit">Tampilkan Minggu</button>
             <span class="filter-period">Periode {{ $scheduleWeekStart->format('d M Y') }} – {{ $scheduleWeekEnd->format('d M Y') }}</span>
         </form>
+        <div class="notice notice-soft"><strong>Minggu adalah libur rutin</strong><p>Hari Senin–Sabtu tanpa shift berstatus belum dijadwalkan, bukan otomatis libur resmi. Absensi hanya dihitung untuk tanggal yang memiliki jadwal.</p></div>
         @if($scheduleLocations->isEmpty())
             <div class="notice notice-gold"><strong>Lokasi kerja belum diatur</strong><p>Tambahkan atau aktifkan lokasi melalui <a href="{{ route('hr.home', ['section' => 'locations']) }}">menu Lokasi Kantor</a> sebelum membuat jadwal.</p></div>
         @endif
@@ -155,7 +157,9 @@
                                 $jadwalCell = $weeklyScheduleMap->get($employee->id.'|'.$hari->date->toDateString());
                             @endphp
                             <td>
-                                @if($jadwalCell)
+                                @if($hari->date->isSunday())
+                                    <span class="pill pill-muted">LIBUR MINGGU</span>
+                                @elseif($jadwalCell)
                                     <strong>{{ $jadwalCell->shift_name_snapshot }}</strong>
                                     <small class="table-sub">{{ \Carbon\Carbon::parse($jadwalCell->scheduled_start_at)->format('H:i') }}–{{ \Carbon\Carbon::parse($jadwalCell->scheduled_end_at)->format('H:i') }}</small>
                                     @if($jadwalCell->schedule_change_notice_at)
@@ -241,6 +245,8 @@
                                     @else
                                         <span class="muted">—</span>
                                     @endif
+                                @elseif($employee->is_active)
+                                    <small class="table-sub">Belum dijadwalkan</small>
                                 @else
                                     <span class="muted">—</span>
                                 @endif
@@ -248,7 +254,7 @@
                         @endforeach
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="empty-state">Belum ada karyawan.</td></tr>
+                    <tr><td colspan="8" class="empty-state">Belum ada karyawan.</td></tr>
                 @endforelse
             </tbody></table>
         </div>
@@ -341,6 +347,25 @@
     <article class="card section-card">
         <div class="card-heading"><div><h2>Rekap Absensi</h2><p>Menampilkan jadwal, waktu absensi, keterlambatan, dan durasi kerja bersih untuk rentang yang dipilih.</p></div></div>
         @include('hr.partials.report-table', ['rows' => $reports, 'compact' => false])
+    </article>
+@elseif($section === 'employee-recap')
+    <article class="card section-card">
+        <div class="card-heading"><div><h2>Rekap per Karyawan</h2><p>Ringkasan jadwal, kehadiran, keterlambatan, dan total durasi kerja pada periode terpilih.</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Karyawan</th><th>Jadwal</th><th>Clock In</th><th>Absensi Lengkap</th><th>Hari Terlambat</th><th>Total Terlambat</th><th>Kerja Bersih</th></tr></thead><tbody>
+            @forelse($employeeReports as $row)
+                <tr>
+                    <td>{{ $row->employee_name }}</td>
+                    <td>{{ $row->scheduled_days }}</td>
+                    <td>{{ $row->clocked_in_days }}</td>
+                    <td>{{ $row->completed_days }}</td>
+                    <td>{{ $row->late_days }}</td>
+                    <td>{{ $row->late_minutes }} menit</td>
+                    <td>{{ intdiv($row->net_minutes, 60) }}j {{ $row->net_minutes % 60 }}m</td>
+                </tr>
+            @empty
+                <tr><td colspan="7" class="empty-state">Tidak ada jadwal pada rentang tanggal ini.</td></tr>
+            @endforelse
+        </tbody></table></div>
     </article>
 @elseif($section === 'lateness')
     <article class="card section-card">
